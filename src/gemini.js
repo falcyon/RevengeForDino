@@ -115,6 +115,36 @@ const CURATED_KEYS = [
   'butterfly', 'robot', 'virus'
 ];
 
+// Names of the objects saved in Firebase (fetched once, names only)
+let savedKeysPromise = null;
+function fetchSavedKeys() {
+  const firebaseUrl = import.meta.env.VITE_FIREBASE_DB_URL || '';
+  if (!firebaseUrl) return Promise.resolve([]);
+  if (!savedKeysPromise) {
+    savedKeysPromise = fetch(`${firebaseUrl}/cache.json?shallow=true`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => (data && typeof data === 'object' ? Object.keys(data) : []))
+      .catch(() => []);
+  }
+  return savedKeysPromise;
+}
+
+/**
+ * Normalizer used when Gemini Flash is unavailable. Finds a curated or
+ * saved object name inside the prompt ("build me a tank" → "tank"),
+ * longest name first. Returns the cleaned prompt if none is found.
+ */
+async function matchSavedKey(userPrompt) {
+  const cleaned = userPrompt.trim().toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
+  const keys = [...CURATED_KEYS, ...(await fetchSavedKeys())];
+  if (keys.includes(cleaned)) return cleaned;
+  const padded = ` ${cleaned} `;
+  const found = keys
+    .filter(k => padded.includes(` ${k} `) || padded.includes(` ${k}s `))
+    .sort((a, b) => b.length - a.length);
+  return found[0] || cleaned;
+}
+
 /**
  * Cheap Gemini Flash call to normalize any user prompt into a 1-2 word
  * lowercase cache key (e.g. "give me something that creates rain" → "rain").
@@ -152,8 +182,8 @@ Do NOT force unrelated things to curated keys:
   });
 
   if (!response.ok) {
-    // Fall back to simple lowercase trim if the API fails
-    return userPrompt.trim().toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
+    // Fall back to matching the saved object names if the API fails
+    return matchSavedKey(userPrompt);
   }
 
   const data = await response.json();
